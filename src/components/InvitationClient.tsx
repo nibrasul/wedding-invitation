@@ -616,9 +616,6 @@ export default function InvitationClient() {
             Farzeen <i>&amp;</i> Ameena
           </h2>
           <p className="footer-note">Kindly keep us in your prayers</p>
-          <Link href="/admin" className="admin-discrete-link">
-            Host Admin Panel
-          </Link>
         </footer>
       </main>
     </>
