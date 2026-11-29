@@ -38,44 +38,107 @@ interface StoreData {
   rsvps: RsvpEntry[];
 }
 
-const DATA_DIR = path.join(process.cwd(), 'data');
-const STORE_PATH = path.join(DATA_DIR, 'store.json');
-
 const DEFAULT_DATA: StoreData = {
   events: [],
   rsvps: [],
 };
 
+const STORE_KEY = 'nikkah_invitation_store';
+
+function getRedisConfig(): { url: string; token: string } | null {
+  const url =
+    process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL || '';
+  const token =
+    process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN || '';
+  if (url && token) {
+    return { url: url.replace(/\/+$/, ''), token };
+  }
+  return null;
+}
+
+function getStorePath(): string {
+  // Vercel serverless filesystem (/var/task) is read-only; /tmp is writable.
+  const baseDir = process.env.VERCEL
+    ? path.join('/tmp', 'nikkah-invitation-data')
+    : path.join(process.cwd(), 'data');
+  return path.join(baseDir, 'store.json');
+}
+
 let writeQueue: Promise<void> = Promise.resolve();
 
-async function ensureStoreFile(): Promise<void> {
-  await fs.mkdir(DATA_DIR, { recursive: true });
+async function ensureStoreFile(storePath: string): Promise<void> {
+  await fs.mkdir(path.dirname(storePath), { recursive: true });
   try {
-    await fs.access(STORE_PATH);
+    await fs.access(storePath);
   } catch {
-    await fs.writeFile(STORE_PATH, JSON.stringify(DEFAULT_DATA, null, 2), 'utf8');
+    await fs.writeFile(storePath, JSON.stringify(DEFAULT_DATA, null, 2), 'utf8');
   }
 }
 
+function normalizeStore(parsed: Partial<StoreData> | null | undefined): StoreData {
+  return {
+    events: Array.isArray(parsed?.events) ? parsed.events : [],
+    rsvps: Array.isArray(parsed?.rsvps) ? parsed.rsvps : [],
+  };
+}
+
 export async function readStore(): Promise<StoreData> {
-  await ensureStoreFile();
+  const redis = getRedisConfig();
+  if (redis) {
+    try {
+      const res = await fetch(`${redis.url}/get/${STORE_KEY}`, {
+        headers: { Authorization: `Bearer ${redis.token}` },
+        cache: 'no-store',
+      });
+      if (res.ok) {
+        const body = (await res.json()) as { result?: string | null };
+        if (body.result) {
+          return normalizeStore(JSON.parse(body.result) as Partial<StoreData>);
+        }
+      }
+    } catch {
+      // Fall through to empty default if Redis read fails
+    }
+    return { events: [], rsvps: [] };
+  }
+
+  const storePath = getStorePath();
   try {
-    const raw = await fs.readFile(STORE_PATH, 'utf8');
-    const parsed = JSON.parse(raw) as Partial<StoreData>;
-    return {
-      events: Array.isArray(parsed.events) ? parsed.events : [],
-      rsvps: Array.isArray(parsed.rsvps) ? parsed.rsvps : [],
-    };
+    await ensureStoreFile(storePath);
+    const raw = await fs.readFile(storePath, 'utf8');
+    return normalizeStore(JSON.parse(raw) as Partial<StoreData>);
   } catch {
     return { events: [], rsvps: [] };
   }
+}
+
+async function writeStoreData(data: StoreData): Promise<void> {
+  const redis = getRedisConfig();
+  if (redis) {
+    const res = await fetch(`${redis.url}/set/${STORE_KEY}`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${redis.token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(JSON.stringify(data)),
+    });
+    if (!res.ok) {
+      throw new Error(`Redis write failed with status ${res.status}`);
+    }
+    return;
+  }
+
+  const storePath = getStorePath();
+  await ensureStoreFile(storePath);
+  await fs.writeFile(storePath, JSON.stringify(data, null, 2), 'utf8');
 }
 
 async function mutateStore(mutator: (data: StoreData) => StoreData | void): Promise<StoreData> {
   const run = async () => {
     const data = await readStore();
     const result = mutator(data) || data;
-    await fs.writeFile(STORE_PATH, JSON.stringify(result, null, 2), 'utf8');
+    await writeStoreData(result);
     return result;
   };
 
@@ -96,7 +159,6 @@ export async function recordEvent(input: Omit<TrackEvent, 'id' | 'timestamp'>): 
 
   await mutateStore((data) => {
     data.events.push(event);
-    // Keep up to 5000 most recent events to prevent unbounded growth
     if (data.events.length > 5000) {
       data.events = data.events.slice(-5000);
     }
