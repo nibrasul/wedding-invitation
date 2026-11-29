@@ -186,6 +186,8 @@ h2 i {
 .topline span {
   margin: 0 auto;
   padding-left: 40px;
+  font-size: clamp(1.3rem, 3.5vw, 1.6rem);
+  line-height: 1.4;
   letter-spacing: 0.04em;
 }
 
@@ -790,7 +792,7 @@ footer.section {
 
   .topline span {
     padding-left: 0;
-    font-size: 0.95rem;
+    font-size: 1.22rem;
   }
 
   .timer {
