@@ -446,7 +446,7 @@ export default function InvitationClient() {
             <span id="bride-name">Ameena N</span>
           </h1>
           <div className="flourish">❦</div>
-          <p className="nikkah">Nikkah Ceremony</p>
+          <p className="nikkah">Wedding Ceremony</p>
           <a className="scroll-cue" href="#reveal">
             <span />
             scroll to unveil
